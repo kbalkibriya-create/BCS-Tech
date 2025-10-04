@@ -1,0 +1,789 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BCS Tech - Exam Prep App (Config Update)</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Load Firebase SDKs -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { 
+            getAuth, 
+            signInAnonymously, 
+            signInWithCustomToken, 
+            onAuthStateChanged, 
+            createUserWithEmailAndPassword,
+            signInWithEmailAndPassword,
+            signOut,
+            sendEmailVerification 
+        } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { 
+            getFirestore, 
+            doc, 
+            setDoc, 
+            onSnapshot 
+        } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        
+        // --- Firebase Configuration (Canvas Environment Variables) ---
+        
+        // __firebase_config is MANDATORY: It securely provides the FULL config object 
+        // including apiKey, authDomain, projectId, storageBucket, etc.
+        const firebaseConfig = typeof __firebase_config !== 'undefined' 
+            ? JSON.parse(__firebase_config) 
+            : {
+                // FALLBACK STRUCTURE (for demonstration, populated by environment):
+                apiKey: "AIzaSyByeSxdsp4gOvWQM0VhoFck0I4wmf1hKwQ",
+  authDomain: "bcs-tech-bd.firebaseapp.com",
+  projectId: "bcs-tech-bd",
+  storageBucket: "bcs-tech-bd.firebasestorage.app",
+  messagingSenderId: "721459609227",
+  appId: "1:721459609227:web:71f7a9f778a5d48bebde8e",
+  measurementId: "G-4QHL4QF65J"
+            };
+        
+        // __app_id is MANDATORY: Used for Firestore path security rules
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-bcs-tech-app-id'; 
+        
+        // __initial_auth_token is MANDATORY: Used for initial sign-in
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+        
+        // Initialize Firebase
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        const auth = getAuth(app);
+        
+        // setLogLevel('Debug'); // Uncomment for debugging
+        
+        let currentUserId = null;
+        let authInitialized = false;
+
+        window.db = db;
+        window.auth = auth;
+        window.appId = appId;
+        
+        // Function to display custom alerts/messages
+        window.showAppMessage = (title, message, isError = false) => {
+            const modal = document.getElementById('message-modal');
+            const titleElement = document.getElementById('message-title');
+            const messageElement = document.getElementById('message-message');
+            
+            titleElement.textContent = title;
+            messageElement.textContent = message;
+            
+            titleElement.className = isError 
+                ? 'text-xl font-bold text-red-600 mb-2' 
+                : 'text-xl font-bold text-gray-800 mb-2';
+
+            modal.classList.remove('hidden');
+            modal.querySelector('.modal-content').classList.remove('scale-90');
+        };
+        
+        // Function to get the Firestore path for the user's profile
+        // Private Data Path: /artifacts/{appId}/users/{userId}/user_profile/data
+        window.getUserProfilePath = (uid) => {
+            // Check for initialization before constructing path
+            if (!uid || !window.appId || !window.db) {
+                console.error("Attempted to get profile path before auth/app initialization.");
+                return null;
+            }
+            return doc(db, `artifacts/${appId}/users/${uid}/user_profile/data`);
+        };
+        
+        // --- Authentication Logic ---
+
+        // Attempt to sign in using the custom token or anonymously
+        const signInWithTokenOrAnon = async () => {
+            try {
+                if (initialAuthToken) {
+                    // This path is for Canvas environment provided authentication
+                    await signInWithCustomToken(auth, initialAuthToken);
+                    console.log("Signed in with custom token.");
+                } else {
+                    // Default anonymous sign-in if no token is provided
+                    await signInAnonymously(auth);
+                    console.log("Signed in anonymously.");
+                }
+            } catch (error) {
+                // The API key error is likely caught here.
+                console.error("Firebase Auth initialization failed:", error);
+                // Display the error code to the user for better debugging
+                const userMessage = `অ্যাথেণ্টিকেশন শুরু করতে সমস্যা হয়েছে। ত্রুটি কোড: ${error.code || 'UNKNOWN'}`;
+                window.showAppMessage("ত্রুটি", userMessage, true);
+            }
+        };
+
+        // Handles user sign up
+        window.handleSignup = async () => {
+            const email = document.getElementById('signup-email').value.trim();
+            const password = document.getElementById('signup-password').value.trim();
+            const name = document.getElementById('signup-name').value.trim();
+            const phone = document.getElementById('signup-phone').value.trim();
+            
+            // Basic Form Validation
+            if (!email || !password || !name || !phone) {
+                window.showAppMessage("ফর্ম ত্রুটি", "সবগুলো ফিল্ড পূরণ করা আবশ্যক।", true);
+                return;
+            }
+
+            try {
+                // 1. Create user with email and password
+                const userCredential = await createUserWithEmailAndPassword(auth, email, password);
+                const user = userCredential.user;
+
+                // 2. Send Email Verification 
+                await sendEmailVerification(user);
+
+                // 3. Save user profile data to Firestore
+                const profileData = {
+                    name: name,
+                    email: email,
+                    phone: phone,
+                    createdAt: new Date().toISOString(),
+                    lastLogin: new Date().toISOString()
+                };
+                
+                const userProfileRef = window.getUserProfilePath(user.uid);
+                if(userProfileRef) {
+                    await setDoc(userProfileRef, profileData);
+                } else {
+                    throw new Error("Could not get user profile reference for Firestore.");
+                }
+                
+                // Show success message and verification instructions
+                window.showAppMessage("সাইন আপ সফল", "আপনার ইমেইলে একটি ভেরিফিকেশন লিংক পাঠানো হয়েছে। ইমেলটি ভেরিফাই করার পর লগইন করুন। (Canvas-এ ইমেল ডেলিভারি মক করা হয়েছে)", false);
+                
+                // Switch to login view for next step
+                document.getElementById('auth-title').textContent = 'লগ ইন';
+                document.getElementById('login-form').classList.remove('hidden');
+                document.getElementById('signup-form').classList.add('hidden');
+
+            } catch (error) {
+                console.error("Signup Error:", error);
+                let errorMessage = "সাইন আপ করতে সমস্যা হয়েছে।";
+                if (error.code === 'auth/email-already-in-use') {
+                    errorMessage = "এই ইমেলটি ইতিমধ্যেই ব্যবহৃত হয়েছে।";
+                } else if (error.code === 'auth/weak-password') {
+                    errorMessage = "পাসওয়ার্ড অন্তত ৬ অক্ষরের হতে হবে।";
+                } else if (error.code === 'auth/invalid-email') {
+                    errorMessage = "ভুল ইমেল ফরম্যাট।";
+                }
+                window.showAppMessage("সাইন আপ ত্রুটি", errorMessage, true);
+            }
+        };
+
+        // Handles user login
+        window.handleLogin = async () => {
+            const email = document.getElementById('login-email').value.trim();
+            const password = document.getElementById('login-password').value.trim();
+
+            if (!email || !password) {
+                window.showAppMessage("ফর্ম ত্রুটি", "ইমেল এবং পাসওয়ার্ড দুটোই দিন।", true);
+                return;
+            }
+
+            try {
+                const userCredential = await signInWithEmailAndPassword(auth, email, password);
+                const user = userCredential.user;
+                
+                // Update last login time in Firestore
+                const userProfileRef = window.getUserProfilePath(user.uid);
+                if(userProfileRef) {
+                    await setDoc(userProfileRef, { lastLogin: new Date().toISOString() }, { merge: true });
+                }
+
+                // UI update happens via onAuthStateChanged listener
+
+            } catch (error) {
+                console.error("Login Error:", error);
+                let errorMessage = "লগ ইন করতে সমস্যা হয়েছে।";
+                if (error.code === 'auth/user-not-found' || error.code === 'auth/wrong-password' || error.code === 'auth/invalid-credential') {
+                    errorMessage = "ভুল ইমেল বা পাসওয়ার্ড।";
+                } 
+                window.showAppMessage("লগ ইন ত্রুটি", errorMessage, true);
+            }
+        };
+
+        // Handles user logout
+        window.handleLogout = async () => {
+            try {
+                await signOut(auth);
+                window.showAppMessage("লগ আউট সফল", "আপনি সফলভাবে অ্যাপ থেকে বের হয়েছেন।");
+            } catch (error) {
+                console.error("Logout Error:", error);
+                window.showAppMessage("ত্রুটি", "লগ আউট করতে সমস্যা হয়েছে।", true);
+            }
+        };
+
+        // Fetches user profile data from Firestore
+        window.fetchUserProfile = (uid) => {
+            const userDocRef = window.getUserProfilePath(uid);
+            
+            if (!userDocRef) {
+                console.warn("User profile reference is null. Skipping onSnapshot setup.");
+                return null;
+            }
+            
+            // Use onSnapshot for real-time updates
+            const unsubscribe = onSnapshot(userDocRef, (docSnap) => {
+                if (docSnap.exists()) {
+                    const data = docSnap.data();
+                    document.getElementById('profile-name-display').textContent = data.name || 'অজানা নাম';
+                    document.getElementById('profile-email-display').textContent = data.email || 'অজানা ইমেইল';
+                    document.getElementById('profile-phone-display').textContent = data.phone || 'যোগাযোগ যোগ করুন';
+                    document.getElementById('profile-uid-display').textContent = uid;
+                    
+                    // Show APK download popup if auth is ready and user is signed in with email
+                    if (authInitialized && auth.currentUser?.email) { 
+                        document.getElementById('apk-download-modal').classList.remove('hidden');
+                        document.getElementById('apk-download-modal').querySelector('.modal-content').classList.remove('scale-90');
+                    }
+
+                } else {
+                    console.log("No profile data found for this user.");
+                    // Fallback for anonymous user or missing data
+                    document.getElementById('profile-name-display').textContent = 'ব্যবহারকারী';
+                    document.getElementById('profile-email-display').textContent = auth.currentUser?.email || 'অজানা';
+                    document.getElementById('profile-phone-display').textContent = 'যোগাযোগ যোগ করুন';
+                    document.getElementById('profile-uid-display').textContent = uid;
+                }
+            }, (error) => {
+                console.error("Error fetching profile:", error);
+                window.showAppMessage("ডেটা ত্রুটি", "প্রোফাইল তথ্য লোড করতে সমস্যা হয়েছে।", true);
+            });
+            return unsubscribe; // Return the unsubscribe function
+        };
+
+        let unsubscribeProfile = null;
+
+        // --- Auth State Listener ---
+        onAuthStateChanged(auth, (user) => {
+            authInitialized = true;
+            
+            // If there was a previous subscription, unsubscribe from it
+            if (unsubscribeProfile) {
+                unsubscribeProfile();
+                unsubscribeProfile = null;
+            }
+
+            if (user && user.email) {
+                // User is signed in with email/password
+                currentUserId = user.uid; 
+                
+                // Show Main App View
+                document.getElementById('auth-view').classList.add('hidden');
+                document.getElementById('main-app-view').classList.remove('hidden');
+                
+                // Fetch and listen to user profile data
+                unsubscribeProfile = window.fetchUserProfile(currentUserId);
+                
+            } else {
+                // User is signed out or signed in anonymously (Canvas default)
+                currentUserId = user ? user.uid : null;
+                
+                if (user && user.isAnonymous) {
+                     // Handle anonymous user - they see the main app but will be prompted to sign up
+                     document.getElementById('auth-view').classList.add('hidden');
+                     document.getElementById('main-app-view').classList.remove('hidden');
+                     // Mock profile view for anonymous user
+                     document.getElementById('profile-name-display').textContent = 'Anonymous';
+                     document.getElementById('profile-email-display').textContent = 'Sign up to save profile';
+                     document.getElementById('profile-phone-display').textContent = 'N/A';
+                     document.getElementById('profile-uid-display').textContent = currentUserId || 'N/A';
+                     
+                } else {
+                     // Truly signed out
+                    document.getElementById('main-app-view').classList.add('hidden');
+                    document.getElementById('auth-view').classList.remove('hidden');
+                }
+                
+                // Hide APK download popup on sign out
+                document.getElementById('apk-download-modal').classList.add('hidden');
+                document.getElementById('apk-download-modal').querySelector('.modal-content').classList.add('scale-90');
+            }
+        });
+        
+        // Start the authentication process on load
+        signInWithTokenOrAnon();
+    </script>
+    
+    <style>
+        /* Custom styles for the app container */
+        body {
+            background-color: #f0f4f8; 
+            display: flex;
+            justify-content: center;
+            align-items: flex-start;
+            min-height: 100vh;
+            font-family: 'Inter', sans-serif;
+        }
+        /* Mobile screen simulation */
+        #app-container {
+            width: 100%;
+            max-width: 420px; 
+            background: #ffffff;
+            box-shadow: 0 0 25px rgba(0, 0, 0, 0.1);
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            min-height: 100vh;
+        }
+        .main-content {
+            padding-bottom: 72px; 
+            overflow-y: auto;
+            flex-grow: 1;
+        }
+        /* Gradient styling */
+        .gradient-text {
+            background-image: linear-gradient(to right, #059669, #3b82f6);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+            color: transparent;
+        }
+        .section-icon-container {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            width: 48px;
+            height: 48px;
+            border-radius: 50%;
+            margin-bottom: 8px;
+            background-color: #ecfdf5; 
+            transition: all 0.3s;
+        }
+        .section-icon-container svg {
+            color: #059669; 
+            width: 24px;
+            height: 24px;
+        }
+        /* Auth View Gradient Card */
+        .auth-card-gradient {
+            background-image: linear-gradient(to bottom right, #34d399, #60a5fa); /* Green-400 to Blue-400 */
+        }
+        /* Modal Transition */
+        .modal-content {
+            transition: transform 0.3s ease-out;
+        }
+    </style>
+</head>
+<body onload="lucide.createIcons()">
+
+    <div id="app-container">
+
+        <!-- AUTHENTICATION VIEW (Login/Signup) -->
+        <div id="auth-view" class="flex flex-col items-center justify-center p-8 w-full h-full absolute inset-0 bg-gray-50 z-30">
+            <div class="auth-card-gradient p-8 rounded-3xl shadow-2xl w-full max-w-sm text-white">
+                <h1 class="text-3xl font-extrabold text-center mb-1">BCS Tech</h1>
+                <p class="text-center mb-6 text-sm opacity-90">আপনার সাফল্যের সঙ্গী</p>
+                
+                <h2 id="auth-title" class="text-2xl font-bold mb-6 text-center">লগ ইন</h2>
+
+                <!-- Login Form -->
+                <form id="login-form" class="space-y-4" onsubmit="event.preventDefault(); handleLogin()">
+                    <input type="email" id="login-email" placeholder="ইমেইল অ্যাড্রেস" class="w-full p-3 rounded-lg text-gray-800 focus:ring-green-400 focus:ring-2 border-none" required>
+                    <input type="password" id="login-password" placeholder="পাসওয়ার্ড" class="w-full p-3 rounded-lg text-gray-800 focus:ring-green-400 focus:ring-2 border-none" required>
+                    <button type="submit" class="w-full p-3 bg-white text-gray-800 font-bold rounded-lg shadow-lg hover:bg-gray-100 transition duration-200">
+                        লগ ইন করুন
+                    </button>
+                    <p class="text-center text-sm pt-2">
+                        কোনো অ্যাকাউন্ট নেই? 
+                        <a href="#" onclick="showSignup()" class="font-bold text-yellow-200 hover:text-yellow-100">সাইন আপ করুন</a>
+                    </p>
+                </form>
+
+                <!-- Signup Form (Hidden initially) -->
+                <form id="signup-form" class="space-y-4 hidden" onsubmit="event.preventDefault(); handleSignup()">
+                    <input type="text" id="signup-name" placeholder="আপনার পুরো নাম" class="w-full p-3 rounded-lg text-gray-800 focus:ring-green-400 focus:ring-2 border-none" required>
+                    <input type="text" id="signup-phone" placeholder="ফোন নম্বর" class="w-full p-3 rounded-lg text-gray-800 focus:ring-green-400 focus:ring-2 border-none" required>
+                    <input type="email" id="signup-email" placeholder="ইমেইল অ্যাড্রেস" class="w-full p-3 rounded-lg text-gray-800 focus:ring-green-400 focus:ring-2 border-none" required>
+                    <input type="password" id="signup-password" placeholder="পাসওয়ার্ড (৬+ অক্ষর)" class="w-full p-3 rounded-lg text-gray-800 focus:ring-green-400 focus:ring-2 border-none" required>
+                    <button type="submit" class="w-full p-3 bg-white text-gray-800 font-bold rounded-lg shadow-lg hover:bg-gray-100 transition duration-200">
+                        সাইন আপ ও ভেরিফাই করুন
+                    </button>
+                    <p class="text-center text-sm pt-2">
+                        ইতিমধ্যে অ্যাকাউন্ট আছে? 
+                        <a href="#" onclick="showLogin()" class="font-bold text-yellow-200 hover:text-yellow-100">লগ ইন করুন</a>
+                    </p>
+                </form>
+
+            </div>
+        </div>
+
+        <!-- MAIN APPLICATION VIEW -->
+        <div id="main-app-view" class="flex flex-col flex-grow w-full h-full hidden">
+            <!-- HEADER -->
+            <header class="p-4 flex justify-between items-center border-b border-gray-100 sticky top-0 bg-white z-10 shadow-sm">
+                <div class="flex items-center">
+                    <h1 class="text-2xl font-bold gradient-text">BCS Tech</h1>
+                    <span class="text-xs text-gray-500 ml-2 mt-1">আপনার সাফল্যের সঙ্গী</span>
+                </div>
+                <button onclick="showMoreMenu()" class="p-2 rounded-full hover:bg-gray-100 transition duration-150">
+                    <i data-lucide="menu" class="text-gray-600 w-6 h-6"></i>
+                </button>
+            </header>
+
+            <!-- MAIN CONTENT AREA -->
+            <main id="main-content" class="main-content p-4">
+
+                <!-- HOME VIEW (Content from previous step) -->
+                <div id="home-view" class="tab-view space-y-6">
+                    <!-- Live Exam Banner -->
+                    <div class="bg-gradient-to-r from-green-300 to-sky-300 p-3 rounded-xl shadow-lg text-center cursor-pointer transform transition duration-200 hover:scale-[1.01] flex items-center justify-center">
+                        <span class="w-2 h-2 bg-red-600 rounded-full animate-pulse mr-2"></span>
+                        <p class="text-sm font-semibold text-gray-800">আজকের Live পরীক্ষা দেখতে এখানে ক্লিক করুন</p>
+                    </div>
+
+                    <!-- Section: পরীক্ষা সেকশন (Exam Section) -->
+                    <section>
+                        <h2 class="text-lg font-semibold text-gray-700 border-l-4 border-green-500 pl-2 mb-4">পরীক্ষা সেকশন</h2>
+                        <div class="grid grid-cols-2 gap-4">
+                            <!-- Exam Items -->
+                            <div class="bg-white rounded-xl shadow-md p-4 text-center cursor-pointer hover:shadow-lg transition duration-200" onclick="showFeatureAlert('ফ্রি পরীক্ষা')">
+                                <div class="section-icon-container mx-auto"><i data-lucide="pencil-line"></i></div>
+                                <p class="text-sm font-medium text-gray-700">ফ্রি পরীক্ষা</p>
+                            </div>
+                            <div class="bg-white rounded-xl shadow-md p-4 text-center cursor-pointer hover:shadow-lg transition duration-200" onclick="showFeatureAlert('বিষয় ভিত্তিক')">
+                                <div class="section-icon-container mx-auto"><i data-lucide="book-open-text"></i></div>
+                                <p class="text-sm font-medium text-gray-700">বিষয় ভিত্তিক</p>
+                            </div>
+                            <div class="bg-white rounded-xl shadow-md p-4 text-center cursor-pointer hover:shadow-lg transition duration-200" onclick="showFeatureAlert('বিগত জব সলুশন')">
+                                <div class="section-icon-container mx-auto"><i data-lucide="receipt"></i></div>
+                                <p class="text-sm font-medium text-gray-700">বিগত জব সলুশন</p>
+                            </div>
+                            <div class="bg-white rounded-xl shadow-md p-4 text-center cursor-pointer hover:shadow-lg transition duration-200" onclick="showFeatureAlert('ব্যাংক নিয়োগ')">
+                                <div class="section-icon-container mx-auto"><i data-lucide="landmark"></i></div>
+                                <p class="text-sm font-medium text-gray-700">ব্যাংক নিয়োগ</p>
+                            </div>
+                            <div class="bg-white rounded-xl shadow-md p-4 text-center cursor-pointer hover:shadow-lg transition duration-200 relative" onclick="showFeatureAlert('শিক্ষক নিয়োগ (Live)')">
+                                <div class="section-icon-container mx-auto"><i data-lucide="users"></i></div>
+                                <span class="absolute top-2 right-2 text-xs font-bold text-white bg-red-500 px-2 py-0.5 rounded-full">Live</span>
+                                <p class="text-sm font-medium text-gray-700">শিক্ষক নিয়োগ</p>
+                            </div>
+                            <div class="bg-white rounded-xl shadow-md p-4 text-center cursor-pointer hover:shadow-lg transition duration-200" onclick="showFeatureAlert('বিসিএস মডেল টেস্ট')">
+                                <div class="section-icon-container mx-auto"><i data-lucide="graduation-cap"></i></div>
+                                <p class="text-sm font-medium text-gray-700">বিসিএস মডেল টেস্ট</p>
+                            </div>
+                            <div class="bg-white rounded-xl shadow-md p-4 text-center cursor-pointer hover:shadow-lg transition duration-200" onclick="showFeatureAlert('৮ম - ২০ তম গ্রেডের প্রস্তুতি')">
+                                <div class="section-icon-container mx-auto"><i data-lucide="award"></i></div>
+                                <p class="text-sm font-medium text-gray-700">৮ম - ২০ তম গ্রেডের প্রস্তুতি</p>
+                            </div>
+                            <div class="bg-white rounded-xl shadow-md p-4 text-center cursor-pointer hover:shadow-lg transition duration-200 relative" onclick="showFeatureAlert('বিসিএস (BCS) প্রস্তুতি (Live)')">
+                                <div class="section-icon-container mx-auto"><i data-lucide="crown"></i></div>
+                                <span class="absolute top-2 right-2 text-xs font-bold text-white bg-red-500 px-2 py-0.5 rounded-full">Live</span>
+                                <p class="text-sm font-medium text-gray-700">বিসিএস (BCS) প্রস্তুতি</p>
+                            </div>
+                        </div>
+                    </section>
+
+                    <div class="h-px bg-gray-200 my-6"></div>
+
+                    <!-- Section: স্টাডি সেকশন (Study Section) -->
+                    <section>
+                        <h2 class="text-lg font-semibold text-gray-700 border-l-4 border-green-500 pl-2 mb-4">স্টাডি সেকশন</h2>
+                        <div class="grid grid-cols-2 gap-4">
+                            <!-- Study Items -->
+                            <div class="bg-white rounded-xl shadow-md p-4 text-center cursor-pointer hover:shadow-lg transition duration-200" onclick="showFeatureAlert('বিগত বিসিএস')">
+                                <div class="section-icon-container mx-auto"><i data-lucide="book-open"></i></div>
+                                <p class="text-sm font-medium text-gray-700">বিগত বিসিএস</p>
+                            </div>
+                            <div class="bg-white rounded-xl shadow-md p-4 text-center cursor-pointer hover:shadow-lg transition duration-200" onclick="showFeatureAlert('বিগত জব প্রশ্ন')">
+                                <div class="section-icon-container mx-auto"><i data-lucide="file-text"></i></div>
+                                <p class="text-sm font-medium text-gray-700">বিগত জব প্রশ্ন</p>
+                            </div>
+                            <div class="bg-white rounded-xl shadow-md p-4 text-center cursor-pointer hover:shadow-lg transition duration-200" onclick="showFeatureAlert('বিষয়ভিত্তিক পড়ুন')">
+                                <div class="section-icon-container mx-auto"><i data-lucide="bookmark"></i></div>
+                                <p class="text-sm font-medium text-gray-700">বিষয়ভিত্তিক পড়ুন</p>
+                            </div>
+                            <div class="bg-white rounded-xl shadow-md p-4 text-center cursor-pointer hover:shadow-lg transition duration-200" onclick="showFeatureAlert('জব সলুশন টপিক ভিত্তিক')">
+                                <div class="section-icon-container mx-auto"><i data-lucide="briefcase"></i></div>
+                                <p class="text-sm font-medium text-gray-700">জব সলুশন টপিক ভিত্তিক</p>
+                            </div>
+                            <div class="bg-white rounded-xl shadow-md p-4 text-center cursor-pointer hover:shadow-lg transition duration-200" onclick="showFeatureAlert('নিয়োগ বিজ্ঞপ্তি')">
+                                <div class="section-icon-container mx-auto"><i data-lucide="megaphone"></i></div>
+                                <p class="text-sm font-medium text-gray-700">নিয়োগ বিজ্ঞপ্তি</p>
+                            </div>
+                            <div class="bg-white rounded-xl shadow-md p-4 text-center cursor-pointer hover:shadow-lg transition duration-200" onclick="showFeatureAlert('PDF সেকশন')">
+                                <div class="section-icon-container mx-auto"><i data-lucide="file-text"></i></div>
+                                <p class="text-sm font-medium text-gray-700">PDF সেকশন</p>
+                            </div>
+                        </div>
+                    </section>
+                </div>
+
+                <!-- PROFILE VIEW (Dynamically updated by Firebase) -->
+                <div id="profile-view" class="tab-view space-y-6 hidden">
+                    <h2 class="text-xl font-bold text-center text-gray-800">আমার প্রোফাইল</h2>
+                    <p class="text-sm text-center text-gray-500 mb-6">আপনার ব্যক্তিগত ও পরীক্ষার পরিসংখ্যান</p>
+
+                    <!-- Profile Info Card -->
+                    <div class="bg-white p-5 rounded-2xl shadow-xl space-y-4">
+                        <div class="flex justify-between items-center mb-4">
+                            <h3 class="text-lg font-semibold text-gray-700">প্রোফাইল তথ্য</h3>
+                            <button class="bg-gradient-to-r from-green-500 to-green-600 text-white text-sm font-medium py-2 px-4 rounded-full shadow-md hover:shadow-lg transition duration-200" onclick="showFeatureAlert('প্রোফাইল এডিট ফর্ম')">
+                                এডিট করুন
+                            </button>
+                        </div>
+
+                        <div class="space-y-3 text-sm">
+                            <p class="text-gray-500">ইউজার আইডি (UID):</p>
+                            <p id="profile-uid-display" class="font-mono text-gray-800 break-all p-2 bg-gray-50 rounded-lg text-xs">Loading...</p>
+                        </div>
+                        <div class="space-y-3 text-sm">
+                            <p class="text-gray-500">নাম:</p>
+                            <p id="profile-name-display" class="font-medium text-gray-800 p-2 bg-gray-50 rounded-lg">Loading...</p>
+                        </div>
+                        <div class="space-y-3 text-sm">
+                            <p class="text-gray-500">ইমেইল:</p>
+                            <p id="profile-email-display" class="font-medium text-gray-800 p-2 bg-gray-50 rounded-lg">Loading...</p>
+                        </div>
+                        <div class="space-y-3 text-sm">
+                            <p class="text-gray-500">ফোন:</p>
+                            <p id="profile-phone-display" class="font-medium text-gray-800 p-2 bg-gray-50 rounded-lg">Loading...</p>
+                        </div>
+                    </div>
+
+                    <!-- Performance Overview Card (Mock Data) -->
+                    <div class="bg-white p-5 rounded-2xl shadow-xl space-y-4">
+                        <h3 class="text-lg font-semibold text-gray-700 flex items-center">
+                            <i data-lucide="bar-chart-2" class="w-5 h-5 text-green-500 mr-2"></i>
+                            পারফরম্যান্স ওভারভিউ
+                        </h3>
+                        <p class="text-sm text-gray-500">সাফল্যের হার: <span class="font-bold text-green-600">0%</span></p>
+                        <div class="bg-gray-100 h-2 rounded-full overflow-hidden">
+                            <div class="bg-green-500 h-2" style="width: 0%;"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- ROUTINE VIEW (Placeholder) -->
+                <div id="routine-view" class="tab-view space-y-6 hidden pt-10">
+                    <div class="text-center p-10 bg-gray-50 rounded-xl shadow-lg">
+                        <i data-lucide="calendar" class="w-10 h-10 text-gray-400 mx-auto mb-3"></i>
+                        <h3 class="text-xl font-semibold text-gray-700">রুটিন সেকশন</h3>
+                        <p class="text-gray-500">পরীক্ষা ও ক্লাসের রুটিন এখানে দেখানো হবে।</p>
+                    </div>
+                </div>
+
+                <!-- PACKAGES VIEW (Placeholder) -->
+                <div id="packages-view" class="tab-view space-y-6 hidden pt-10">
+                    <div class="text-center p-10 bg-gray-50 rounded-xl shadow-lg">
+                        <i data-lucide="package" class="w-10 h-10 text-gray-400 mx-auto mb-3"></i>
+                        <h3 class="text-xl font-semibold text-gray-700">প্যাকেজ সেকশন</h3>
+                        <p class="text-gray-500">প্রিমিয়াম কোর্স ও মডেল টেস্ট প্যাকেজ এখানে পাওয়া যাবে।</p>
+                    </div>
+                </div>
+
+            </main>
+
+            <!-- BOTTOM NAVIGATION BAR -->
+            <nav class="fixed bottom-0 w-full max-w-md mx-auto bg-white border-t border-gray-200 z-20 shadow-2xl rounded-t-2xl">
+                <div class="flex justify-around items-center h-16">
+                    <!-- Home -->
+                    <button id="nav-home" class="nav-item flex flex-col items-center text-green-500" data-view="home-view" onclick="changeView('home-view', this)">
+                        <i data-lucide="home" class="w-6 h-6"></i>
+                        <span class="text-xs font-medium mt-1">হোম</span>
+                    </button>
+                    <!-- Profile -->
+                    <button id="nav-profile" class="nav-item flex flex-col items-center text-gray-500" data-view="profile-view" onclick="changeView('profile-view', this)">
+                        <i data-lucide="user" class="w-6 h-6"></i>
+                        <span class="text-xs font-medium mt-1">প্রোফাইল</span>
+                    </button>
+                    <!-- Routine -->
+                    <button id="nav-routine" class="nav-item flex flex-col items-center text-gray-500" data-view="routine-view" onclick="changeView('routine-view', this)">
+                        <i data-lucide="calendar-check" class="w-6 h-6"></i>
+                        <span class="text-xs font-medium mt-1">রুটিন</span>
+                    </button>
+                    <!-- Packages -->
+                    <button id="nav-packages" class="nav-item flex flex-col items-center text-gray-500" data-view="packages-view" onclick="changeView('packages-view', this)">
+                        <i data-lucide="chevrons-right" class="w-6 h-6"></i>
+                        <span class="text-xs font-medium mt-1">প্যাকেজ</span>
+                    </button>
+                </div>
+            </nav>
+        </div>
+
+
+        <!-- GLOBAL MODALS -->
+
+        <!-- 1. General Message/Error Modal -->
+        <div id="message-modal" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-40 hidden" onclick="this.classList.add('hidden')">
+            <div class="modal-content bg-white p-6 rounded-xl shadow-2xl w-full max-w-xs transform transition duration-300 scale-90" onclick="event.stopPropagation()">
+                <h3 id="message-title" class="text-xl font-bold text-gray-800 mb-2"></h3>
+                <p id="message-message" class="text-gray-600 mb-6"></p>
+                <button class="w-full py-2 bg-gradient-to-r from-green-500 to-sky-500 text-white font-semibold rounded-full hover:from-green-600 hover:to-sky-600 transition" onclick="document.getElementById('message-modal').classList.add('hidden')">
+                    ঠিক আছে
+                </button>
+            </div>
+        </div>
+        
+        <!-- 2. APK Download Popup (Shows on successful email/password login) -->
+        <div id="apk-download-modal" class="fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center p-4 z-40 hidden" onclick="this.classList.add('hidden')">
+            <div class="modal-content bg-white p-8 rounded-2xl shadow-2xl w-full max-w-sm transform transition duration-300 scale-90" onclick="event.stopPropagation()">
+                <div class="text-center">
+                    <i data-lucide="download-cloud" class="w-12 h-12 gradient-text mx-auto mb-4"></i>
+                    <h3 class="text-2xl font-bold text-gray-800 mb-2">মোবাইল অ্যাপ ডাউনলোড করুন!</h3>
+                    <p class="text-gray-600 mb-6">সেরা অভিজ্ঞতার জন্য BCS Tech এর অফিশিয়াল অ্যাপ ডাউনলোড করুন।</p>
+                    <p class="text-sm text-gray-500 mb-4">অ্যাপ ভার্সন: 3.0.2</p>
+
+                    <button class="w-full py-3 mb-3 bg-gradient-to-r from-green-600 to-teal-500 text-white font-bold rounded-xl shadow-lg hover:from-green-700 transition duration-200" onclick="showFeatureAlert('APK ডাউনলোড')">
+                        <i data-lucide="smartphone" class="w-5 h-5 inline mr-2"></i>
+                        ডাউনলোড APK ফাইল
+                    </button>
+                    <button class="w-full py-2 text-gray-500 font-semibold rounded-xl hover:bg-gray-100 transition" onclick="document.getElementById('apk-download-modal').classList.add('hidden')">
+                        এখন নয়
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 3. More Menu Modal (from previous step) -->
+        <div id="more-menu-modal" class="fixed inset-0 bg-black bg-opacity-50 flex items-end justify-center z-30 hidden" onclick="this.classList.add('hidden')">
+            <div class="bg-white p-6 rounded-t-3xl shadow-2xl w-full max-w-md transform transition duration-300 translate-y-full" onclick="event.stopPropagation()">
+                <div class="flex justify-end">
+                    <button onclick="hideMoreMenu()" class="p-2 rounded-full hover:bg-gray-100">
+                        <i data-lucide="x" class="text-gray-600 w-6 h-6"></i>
+                    </button>
+                </div>
+                <div class="grid grid-cols-3 gap-4 text-center mt-2">
+                    <button class="flex flex-col items-center p-3 hover:bg-gray-50 rounded-xl transition" onclick="showFeatureAlert('যোগাযোগ')">
+                        <div class="w-10 h-10 bg-sky-100 rounded-full flex items-center justify-center mb-1"><i data-lucide="phone" class="w-5 h-5 text-sky-600"></i></div>
+                        <span class="text-xs font-medium text-gray-700">যোগাযোগ</span>
+                    </button>
+                    <button class="flex flex-col items-center p-3 hover:bg-gray-50 rounded-xl transition" onclick="showAboutUs()">
+                        <div class="w-10 h-10 bg-green-100 rounded-full flex items-center justify-center mb-1"><i data-lucide="info" class="w-5 h-5 text-green-600"></i></div>
+                        <span class="text-xs font-medium text-gray-700">আমাদের সম্পর্কে</span>
+                    </button>
+                    <button class="flex flex-col items-center p-3 hover:bg-gray-50 rounded-xl transition" onclick="showFeatureAlert('প্রাইভেসি পলিসি')">
+                        <div class="w-10 h-10 bg-purple-100 rounded-full flex items-center justify-center mb-1"><i data-lucide="shield-check" class="w-5 h-5 text-purple-600"></i></div>
+                        <span class="text-xs font-medium text-gray-700">প্রাইভেসি পলিসি</span>
+                    </button>
+                    <button class="flex flex-col items-center p-3 hover:bg-gray-50 rounded-xl transition" onclick="handleLogout()">
+                        <div class="w-10 h-10 bg-red-100 rounded-full flex items-center justify-center mb-1"><i data-lucide="log-out" class="w-5 h-5 text-red-600"></i></div>
+                        <span class="text-xs font-medium text-gray-700">লগ আউট</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        // --- UI Logic (Independent of Firebase) ---
+
+        /**
+         * Switches the main view based on the bottom navigation click.
+         */
+        function changeView(viewId, clickedElement) {
+            document.querySelectorAll('.tab-view').forEach(view => {
+                view.classList.add('hidden');
+            });
+            const targetView = document.getElementById(viewId);
+            if (targetView) {
+                targetView.classList.remove('hidden');
+            }
+
+            document.querySelectorAll('.nav-item').forEach(item => {
+                item.classList.remove('text-green-500', 'font-semibold');
+                item.classList.add('text-gray-500');
+            });
+            clickedElement.classList.remove('text-gray-500');
+            clickedElement.classList.add('text-green-500', 'font-semibold');
+
+            document.getElementById('main-content').scrollTop = 0;
+        }
+
+        // Set initial view to Home on load
+        document.addEventListener('DOMContentLoaded', () => {
+            const homeButton = document.getElementById('nav-home');
+            if (homeButton) {
+                changeView('home-view', homeButton);
+            }
+        });
+
+        /**
+         * Shows the custom modal for feature alerts (instead of alert()).
+         */
+        function showFeatureAlert(featureName) {
+            document.getElementById('message-modal').classList.add('hidden'); // Close any other open modal
+            
+            let message = "";
+            let title = "ফিচার তথ্য";
+            
+            if (featureName === 'APK ডাউনলোড') {
+                 message = `APK ফাইল ডাউনলোডের প্রক্রিয়াটি এখানে শুরু হবে। এটি একটি মক ডাউনলোড।`;
+            } else if (featureName === 'যোগাযোগ') {
+                 message = `যোগাযোগের সকল তথ্য এখানে দেখানো হবে।`;
+            } else if (featureName === 'প্রোফাইল এডিট ফর্ম') {
+                 message = `এখানে ইউজার প্রোফাইল এডিট করার ফর্মটি আসবে।`;
+            }
+            else {
+                 message = `আপনি **${featureName}** ফিচারে ক্লিক করেছেন। এই বিভাগে কুইজ এবং সম্পর্কিত কন্টেন্ট দেখানো হবে।`;
+            }
+            
+            window.showAppMessage(title, message, false);
+        }
+        
+        /**
+         * Shows the "About Us" information.
+         */
+        function showAboutUs() {
+             hideMoreMenu(); 
+             const modal = document.getElementById('message-modal');
+             modal.querySelector('.modal-content h3').textContent = 'আমাদের সম্পর্কে';
+             modal.querySelector('.modal-content p').innerHTML = `
+                 <div class="text-left space-y-3">
+                    <p>অ্যাপের নাম: <span class="font-bold text-gray-800">BCS Tech</span></p>
+                    <p>অ্যাপ ভার্সন: <span class="font-bold text-gray-800">3.0.2</span></p>
+                    <p>ডেভেলপার: <span class="font-bold text-gray-800">HK IT LAB</span></p>
+                    <p class="pt-2 text-sm text-gray-500">
+                        সকল প্রকার সরকারি ও বেসরকারি চাকরির প্রস্তুতির জন্য এই অ্যাপটি তৈরি করা হয়েছে।
+                    </p>
+                 </div>
+             `;
+             modal.classList.remove('hidden');
+             modal.querySelector('.modal-content').classList.remove('scale-90');
+        }
+
+        /**
+         * Auth View Toggle Functions
+         */
+        function showSignup() {
+            document.getElementById('auth-title').textContent = 'সাইন আপ';
+            document.getElementById('login-form').classList.add('hidden');
+            document.getElementById('signup-form').classList.remove('hidden');
+        }
+
+        function showLogin() {
+            document.getElementById('auth-title').textContent = 'লগ ইন';
+            document.getElementById('login-form').classList.remove('hidden');
+            document.getElementById('signup-form').classList.add('hidden');
+        }
+
+        /**
+         * Toggles the visibility of the More Menu modal.
+         */
+        function showMoreMenu() {
+            const modal = document.getElementById('more-menu-modal');
+            modal.classList.remove('hidden');
+            requestAnimationFrame(() => {
+                // Animate up from bottom
+                modal.querySelector('div:nth-child(1)').classList.remove('translate-y-full');
+            });
+        }
+        
+        function hideMoreMenu() {
+             const modal = document.getElementById('more-menu-modal');
+             // Animate down to hide
+             modal.querySelector('div:nth-child(1)').classList.add('translate-y-full');
+             setTimeout(() => {
+                 modal.classList.add('hidden');
+             }, 300); // Wait for transition
+        }
+
+    </script>
+</body>
+</html>
